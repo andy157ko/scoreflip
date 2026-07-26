@@ -1,0 +1,267 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#161616, #ededed);
+  --paper: light-dark(#fbfbfa, #101010);
+  --muted: light-dark(#6b6b6b, #9a9a9a);
+  --line: light-dark(#e2e2df, #2a2a2a);
+  --accent: light-dark(#1f6feb, #4b8ff5);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 ui-sans-serif, -apple-system, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+.view[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- library */
+
+.library {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.library-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.library-head h1 {
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 1.75rem 1.25rem;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.card-page {
+  position: relative;
+  aspect-ratio: 0.77;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: light-dark(#fff, #1a1a1a);
+  overflow: hidden;
+}
+
+.card-page img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+.card:hover .card-page { border-color: var(--accent); }
+
+.card-badge {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  font-size: 0.7rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 1rem;
+  background: var(--accent);
+  color: #fff;
+}
+
+.card-title { font-weight: 500; line-height: 1.25; }
+.card-sub { color: var(--muted); font-size: 0.82rem; }
+
+.empty {
+  text-align: center;
+  padding: 5rem 1rem;
+  color: var(--muted);
+}
+.empty h2 { color: var(--ink); font-size: 1.1rem; margin: 0 0 0.4rem; }
+
+/* ----------------------------------------------------------------- reader */
+
+.reader {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+}
+
+.reader-surface { position: relative; flex: 1; min-height: 0; }
+
+/* Session bar — visible whenever the microphone is open, because an app that
+   is listening should never be ambiguous about it. */
+.reader-session {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 1rem;
+  padding-top: max(0.55rem, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line);
+  background: light-dark(#fff8f0, #241c14);
+  font-size: 0.88rem;
+}
+.reader-session[hidden] { display: none; }
+.reader-session .dot {
+  width: 0.55rem; height: 0.55rem; border-radius: 50%;
+  background: #d9483b; flex: none;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+.reader-session[data-mode='follow'] .dot { background: #2e9e5b; }
+@keyframes pulse { 50% { opacity: .3; } }
+.reader-session #session-label { flex: 1; }
+
+/* Confidence, shown honestly — if the follower is unsure, the performer can
+   see it is unsure before it does something surprising. */
+.session-meter {
+  width: 5rem; height: 0.35rem; border-radius: 1rem; flex: none;
+  background: var(--line); overflow: hidden;
+}
+.session-meter i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .12s linear; }
+
+.reader-pages {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.reader-pages canvas {
+  display: block;
+  box-shadow: 0 1px 12px light-dark(rgba(0,0,0,.13), rgba(0,0,0,.5));
+  background: #fff;
+}
+
+.reader-zones { position: absolute; inset: 0; display: flex; }
+
+.reader-zone {
+  flex: 0 0 25%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.reader-zone--centre { flex: 1 1 auto; cursor: default; }
+
+/* Chrome sits over the music and fades itself out. */
+.reader-chrome {
+  position: absolute;
+  left: 50%;
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: 2rem;
+  background: light-dark(rgba(255,255,255,.86), rgba(28,28,28,.86));
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 24px rgba(0,0,0,.16);
+  transition: opacity .3s ease;
+  white-space: nowrap;
+}
+.reader-chrome[data-hidden='true'] { opacity: 0; pointer-events: none; }
+.reader-chrome .divider { width: 1px; height: 1.4rem; background: var(--line); }
+.reader-chrome .page { font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- controls */
+
+button.action {
+  font: inherit;
+  padding: 0.45rem 0.95rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: light-dark(#fff, #1c1c1c);
+  color: inherit;
+  cursor: pointer;
+}
+button.action:hover { border-color: var(--accent); }
+button.action.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.action:disabled { opacity: .45; cursor: default; }
+button.plain {
+  font: inherit; background: none; border: 0; color: inherit;
+  cursor: pointer; padding: 0.3rem; display: inline-flex; align-items: center; gap: .35rem;
+}
+
+/* ------------------------------------------------------------ context menu */
+
+.menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 10rem;
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: light-dark(rgba(255,255,255,.92), rgba(32,32,32,.92));
+  backdrop-filter: blur(20px);
+  box-shadow: 0 8px 28px rgba(0,0,0,.22);
+  display: grid;
+  gap: 0.1rem;
+}
+.menu[hidden] { display: none; }
+.menu button {
+  font: inherit;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.menu button:hover { background: var(--accent); color: #fff; }
+.menu button.destructive { color: #d9483b; }
+.menu button.destructive:hover { background: #d9483b; color: #fff; }
+
+/* ----------------------------------------------------------------- dialog */
+
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  width: min(30rem, calc(100vw - 2rem));
+}
+dialog::backdrop { background: rgba(0,0,0,.45); }
+
+.dialog-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 1rem 1.25rem; border-bottom: 1px solid var(--line);
+}
+.dialog-head h2 { margin: 0; font-size: 1rem; }
+.dialog-body { padding: 1.25rem; display: grid; gap: 1rem; }
+.dialog-foot {
+  display: flex; justify-content: flex-end; gap: .6rem;
+  padding: 1rem 1.25rem; border-top: 1px solid var(--line);
+}
+
+label.field { display: grid; gap: .3rem; font-size: .85rem; color: var(--muted); }
+label.field input, label.field select {
+  font: inherit; color: var(--ink); padding: .5rem .6rem;
+  border: 1px solid var(--line); border-radius: .45rem;
+  background: light-dark(#fff, #1a1a1a);
+}
+.hint { font-size: .8rem; color: var(--muted); margin: 0; }

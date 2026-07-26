@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ScoreFlip — pipeline harness</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+      margin: 0; padding: 2rem; max-width: 60rem;
+    }
+    h1 { font-size: 1.2rem; margin: 0 0 .25rem; }
+    p.sub { margin: 0 0 1.5rem; opacity: .65; }
+    button {
+      font: inherit; padding: .5rem 1rem; margin-right: .5rem;
+      border-radius: .5rem; border: 1px solid currentColor; background: transparent;
+      color: inherit; cursor: pointer;
+    }
+    button:disabled { opacity: .4; cursor: default; }
+    canvas { width: 100%; height: 190px; margin-top: 1.5rem; border-radius: .5rem; }
+    #log {
+      margin-top: 1rem; padding: 1rem; border-radius: .5rem;
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      font-family: ui-monospace, monospace; font-size: 13px;
+      white-space: pre-wrap; min-height: 6rem;
+    }
+    .row { display: flex; gap: 2rem; margin-top: 1rem; flex-wrap: wrap; }
+    .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+    .stat span { opacity: .65; font-size: .8rem; }
+  </style>
+</head>
+<body>
+  <h1>Pipeline harness</h1>
+  <p class="sub">Drives the real Web Audio graph: source → AudioWorklet → decimate → LSE → tracker.</p>
+
+  <button id="synthetic">Run synthetic performance</button>
+  <button id="mic">Listen to microphone</button>
+  <button id="stop" disabled>Stop</button>
+
+  <canvas id="view" width="1200" height="380"></canvas>
+
+  <div class="row">
+    <div class="stat"><b id="pos">—</b><span>tracked position</span></div>
+    <div class="stat"><b id="conf">—</b><span>confidence</span></div>
+    <div class="stat"><b id="err">—</b><span>error vs truth</span></div>
+    <div class="stat"><b id="rate">—</b><span>frames/sec</span></div>
+  </div>
+
+  <div id="log"></div>
+
+<script type="module">
+import { FeatureExtractor, extractAll } from '../src/audio/features.js';
+import { Tracker } from '../src/audio/tracker.js';
+import { AudioCapture, openMicrophone } from '../src/audio/capture.js';
+import { SAMPLE_RATE, rubatoTimes, steadyTimes, synthesize } from '../test/synth.js';
+
+const log = (msg) => { logEl.textContent += msg + '\n'; };
+const logEl = document.getElementById('log');
+const canvas = document.getElementById('view');
+const ctx2d = canvas.getContext('2d');
+
+let context, capture, tracker, extractor, running = false;
+let referenceFrames = [], history = [], frameCount = 0, startedAt = 0;
+let expectedAt = null;
+
+const notes = await (await fetch('../test/fixtures/notes.json')).json();
+
+function buildReference() {
+  const times = steadyTimes(notes.omr.map((e) => e.beat));
+  const audio = synthesize(times, notes.omr.map((e) => e.pitches));
+  referenceFrames = extractAll(audio);
+  log(`reference: ${referenceFrames.length} frames (${(audio.length / SAMPLE_RATE).toFixed(1)}s)`);
+  return times;
+}
+
+function draw() {
+  const { width, height } = canvas;
+  ctx2d.clearRect(0, 0, width, height);
+  const style = getComputedStyle(document.body).color;
+
+  // Tracked position over time.
+  ctx2d.strokeStyle = style;
+  ctx2d.globalAlpha = 0.85;
+  ctx2d.lineWidth = 2;
+  ctx2d.beginPath();
+  history.forEach((h, i) => {
+    const x = (i / Math.max(1, history.length - 1)) * width;
+    const y = height - (h.position / Math.max(1, referenceFrames.length)) * height;
+    i === 0 ? ctx2d.moveTo(x, y) : ctx2d.lineTo(x, y);
+  });
+  ctx2d.stroke();
+
+  // Where it should be, if we know.
+  if (expectedAt) {
+    ctx2d.globalAlpha = 0.3;
+    ctx2d.setLineDash([6, 6]);
+    ctx2d.beginPath();
+    history.forEach((h, i) => {
+      const x = (i / Math.max(1, history.length - 1)) * width;
+      const y = height - (expectedAt(h.time) / Math.max(1, referenceFrames.length)) * height;
+      i === 0 ? ctx2d.moveTo(x, y) : ctx2d.lineTo(x, y);
+    });
+    ctx2d.stroke();
+    ctx2d.setLineDash([]);
+  }
+
+  // Confidence along the bottom.
+  ctx2d.globalAlpha = 0.25;
+  history.forEach((h, i) => {
+    const x = (i / Math.max(1, history.length - 1)) * width;
+    ctx2d.fillRect(x, height - h.confidence * 40, Math.max(1, width / history.length), h.confidence * 40);
+  });
+  ctx2d.globalAlpha = 1;
+}
+
+function onSamples(samples) {
+  for (const frame of extractor.push(samples)) {
+    const { position, confidence } = tracker.step(frame);
+    frameCount++;
+    const time = (performance.now() - startedAt) / 1000;
+    history.push({ time, position, confidence });
+    document.getElementById('pos').textContent =
+      `${((position * 480) / SAMPLE_RATE).toFixed(1)}s`;
+    document.getElementById('conf').textContent = confidence.toFixed(2);
+    document.getElementById('rate').textContent = (frameCount / Math.max(0.001, time)).toFixed(0);
+    if (expectedAt) {
+      const err = ((position - expectedAt(time)) * 480) / SAMPLE_RATE;
+      document.getElementById('err').textContent = `${err >= 0 ? '+' : ''}${err.toFixed(2)}s`;
+    }
+  }
+  draw();
+}
+
+async function setup() {
+  context = new AudioContext();
+  await context.resume();
+  log(`AudioContext at ${context.sampleRate}Hz -> decimating to ${SAMPLE_RATE}Hz`);
+  capture = new AudioCapture(context, { targetSampleRate: SAMPLE_RATE });
+  capture.onSamples(onSamples);
+  extractor = new FeatureExtractor();
+  tracker = new Tracker(referenceFrames);
+  history = [];
+  frameCount = 0;
+  startedAt = performance.now();
+}
+
+document.getElementById('synthetic').onclick = async () => {
+  if (running) return;
+  running = true;
+  logEl.textContent = '';
+  buildReference();
+  await setup();
+
+  // A rubato performance of the ground truth, played through the real graph.
+  const times = rubatoTimes(notes.truth.map((e) => e.beat));
+  const audio = synthesize(times, notes.truth.map((e) => e.pitches));
+  const buffer = context.createBuffer(1, audio.length, SAMPLE_RATE);
+  buffer.copyToChannel(audio, 0);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+
+  // Truth: at wall-clock time t, which reference frame should we be on?
+  const refTimes = steadyTimes(notes.omr.map((e) => e.beat));
+  expectedAt = (t) => {
+    let k = 0;
+    while (k < times.length - 1 && times[k + 1] <= t) k++;
+    return (refTimes[k] * SAMPLE_RATE) / 480;
+  };
+
+  await capture.connect(source);
+  source.start();
+  log(`playing ${(audio.length / SAMPLE_RATE).toFixed(1)}s of rubato performance…`);
+  source.onended = () => {
+    running = false;
+    const errs = history
+      .filter((h) => h.confidence > 0)
+      .map((h) => Math.abs(((h.position - expectedAt(h.time)) * 480) / SAMPLE_RATE));
+    errs.sort((a, b) => a - b);
+    const median = errs[Math.floor(errs.length / 2)] ?? 0;
+    const within = (t) => (100 * errs.filter((e) => e <= t).length) / errs.length;
+    log(`\ndone. ${frameCount} frames tracked`);
+    log(`median error ${(median * 1000).toFixed(0)}ms`);
+    log(`within 500ms: ${within(0.5).toFixed(1)}%   within 1s: ${within(1).toFixed(1)}%`);
+  };
+  document.getElementById('stop').disabled = false;
+};
+
+document.getElementById('mic').onclick = async () => {
+  if (running) return;
+  running = true;
+  logEl.textContent = '';
+  buildReference();
+  await setup();
+  expectedAt = null;
+  try {
+    const { source, stream } = await openMicrophone(context);
+    window.__stream = stream;
+    await capture.connect(source);
+    log('microphone open — play something.');
+    document.getElementById('stop').disabled = false;
+  } catch (err) {
+    log(`microphone failed: ${err.name}: ${err.message}`);
+    running = false;
+  }
+};
+
+document.getElementById('stop').onclick = () => {
+  capture?.disconnect();
+  window.__stream?.getTracks().forEach((t) => t.stop());
+  context?.close();
+  running = false;
+  document.getElementById('stop').disabled = true;
+  log('stopped.');
+};
+
+log('ready.');
+</script>
+</body>
+</html>
